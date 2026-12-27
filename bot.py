@@ -1,6 +1,11 @@
 
 import os
 import logging
+import hmac
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import PlainTextResponse
 
 from telegram import (
     Update,
@@ -16,25 +21,66 @@ from telegram.ext import (
     filters,
 )
 
-# НАСТРОЙКИ
+# SETTINGS
 TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = os.getenv("ADMIN_CHAT_ID")
+WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").rstrip("/")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 
-logging.basicConfig(
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    level=logging.INFO
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+if not TOKEN:
+    raise RuntimeError("BOT_TOKEN is missing")
+
+if not ADMIN_ID:
+    raise RuntimeError("ADMIN_CHAT_ID is missing")
+
+if not WEBHOOK_URL:
+    raise RuntimeError("WEBHOOK_URL is missing")
+
+if not WEBHOOK_SECRET:
+    raise RuntimeError("WEBHOOK_SECRET is missing")
+
+if not (1 <= len(WEBHOOK_SECRET) <= 256):
+    raise RuntimeError("Invalid WEBHOOK_SECRET length")
+
+if not all(
+    c.isalnum() or c in "_-"
+    for c in WEBHOOK_SECRET
+):
+    raise RuntimeError("Invalid WEBHOOK_SECRET characters")
+
+# TELEGRAM APPLICATION
+bot_app = (
+    Application.builder()
+    .token(TOKEN)
+    .updater(None)
+    .build()
 )
 
-# ГЛАВНОЕ МЕНЮ
+
 def main_menu():
     keyboard = [
         [
-            InlineKeyboardButton("🛒 Заказать услугу", callback_data="order"),
-            InlineKeyboardButton("📋 Каталог", callback_data="catalog"),
+            InlineKeyboardButton(
+                "🛒 Заказать услугу",
+                callback_data="order"
+            ),
+            InlineKeyboardButton(
+                "📋 Каталог",
+                callback_data="catalog"
+            ),
         ],
         [
-            InlineKeyboardButton("⚙️ Настройка eSIM", callback_data="setup"),
-            InlineKeyboardButton("❓ Помощь", callback_data="help"),
+            InlineKeyboardButton(
+                "⚙️ Настройка eSIM",
+                callback_data="setup"
+            ),
+            InlineKeyboardButton(
+                "❓ Помощь",
+                callback_data="help"
+            ),
         ],
         [
             InlineKeyboardButton(
@@ -46,20 +92,17 @@ def main_menu():
     return InlineKeyboardMarkup(keyboard)
 
 
-# ЗАПУСК
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
 
     await update.message.reply_text(
         "💙 Добро пожаловать в eSIM HELP!\n\n"
-        "Поможем с подключением, установкой "
-        "и настройкой eSIM.\n\n"
+        "Поможем с установкой и настройкой eSIM.\n\n"
         "Выберите нужный раздел:",
         reply_markup=main_menu()
     )
 
 
-# ОБРАБОТКА КНОПОК
 async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -70,8 +113,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "1. Консультация по eSIM\n"
             "2. Помощь с установкой\n"
             "3. Настройка интернета\n"
-            "4. Перенос eSIM\n\n"
-            "Для оформления заявки нажмите Заказать услугу.",
+            "4. Перенос eSIM",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton(
                     "🛒 Заказать услугу",
@@ -87,9 +129,8 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif query.data == "setup":
         await query.edit_message_text(
             "⚙️ ПОМОЩЬ С НАСТРОЙКОЙ eSIM\n\n"
-            "Мы поможем разобраться с установкой eSIM.\n\n"
-            "Укажите модель вашего телефона "
-            "и опишите проблему через раздел заказа.",
+            "Мы поможем разобраться с установкой eSIM.\n"
+            "Для обращения оставьте заявку.",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton(
                     "🛒 Оставить заявку",
@@ -105,8 +146,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif query.data == "help":
         await query.edit_message_text(
             "❓ НУЖНА ПОМОЩЬ?\n\n"
-            "Напишите нам:\n"
-            "@zhiznbvoram",
+            "Напишите администратору: @zhiznbvoram",
             reply_markup=main_menu()
         )
 
@@ -122,7 +162,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await query.edit_message_text(
             "🛒 ОФОРМЛЕНИЕ ЗАЯВКИ\n\n"
-            "Выберите нужную услугу:",
+            "Выберите услугу:",
             reply_markup=InlineKeyboardMarkup(keyboard)
         )
 
@@ -142,20 +182,20 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Напишите одним сообщением:\n"
             "1. Ваше имя\n"
             "2. Модель телефона\n"
-            "3. Что вам необходимо сделать\n\n"
+            "3. Что необходимо сделать\n\n"
             "Не отправляйте пароли, QR-коды "
             "или секретные коды активации."
         )
 
     elif query.data == "home":
         context.user_data.clear()
+
         await query.edit_message_text(
             "💙 eSIM HELP\n\nВыберите раздел:",
             reply_markup=main_menu()
         )
 
 
-# ПРИЁМ ЗАЯВОК
 async def receive_order(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE
@@ -169,70 +209,118 @@ async def receive_order(
 
     admin_message = (
         "🔔 НОВАЯ ЗАЯВКА eSIM HELP\n\n"
-        f"👤 Имя пользователя: {user.full_name}\n"
+        f"👤 Клиент: {user.full_name}\n"
         f"🆔 Telegram ID: {user.id}\n"
         f"📦 Услуга: {service}\n"
         f"📝 Детали: {details}"
     )
 
-    if ADMIN_ID:
-        try:
-            await context.bot.send_message(
-                chat_id=int(ADMIN_ID),
-                text=admin_message
-            )
-        except Exception:
-            logging.exception("Не удалось отправить заявку администратору")
-            await update.message.reply_text(
-                "⚠️ Не удалось передать заявку администратору. "
-                "Напишите @zhiznbvoram."
-            )
-            return
-    else:
-        logging.warning("ADMIN_CHAT_ID не настроен. Заявка не отправлена.")
+    try:
+        await context.bot.send_message(
+            chat_id=int(ADMIN_ID),
+            text=admin_message
+        )
+    except Exception:
+        logger.exception("Admin notification failed")
 
         await update.message.reply_text(
-            "⚠️ Приём заявок пока настраивается.\n"
-            "Свяжитесь с администратором: @zhiznbvoram"
+            "⚠️ Не удалось отправить заявку.\n"
+            "Напишите @zhiznbvoram."
         )
-        context.user_data.clear()
         return
 
     context.user_data.clear()
 
     await update.message.reply_text(
-        "✅ Ваша заявка отправлена!\n\n"
+        "✅ Ваша заявка отправлена!\n"
         "Администратор свяжется с вами.",
         reply_markup=main_menu()
     )
 
 
-# ОТМЕНА
-async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def cancel(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
     context.user_data.clear()
+
     await update.message.reply_text(
         "Заявка отменена.",
         reply_markup=main_menu()
     )
 
 
-# ЗАПУСК БОТА
-def main():
-    if not TOKEN:
-        raise RuntimeError("Не задан BOT_TOKEN")
+bot_app.add_handler(CommandHandler("start", start))
+bot_app.add_handler(CommandHandler("cancel", cancel))
+bot_app.add_handler(CallbackQueryHandler(buttons))
+bot_app.add_handler(
+    MessageHandler(filters.TEXT & ~filters.COMMAND, receive_order)
+)
 
-    app = Application.builder().token(TOKEN).build()
 
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("cancel", cancel))
-    app.add_handler(CallbackQueryHandler(buttons))
-    app.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND, receive_order)
+# WEBHOOK LIFECYCLE
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await bot_app.initialize()
+    await bot_app.start()
+
+    await bot_app.bot.set_webhook(
+        url=f"{WEBHOOK_URL}/telegram",
+        secret_token=WEBHOOK_SECRET,
+        allowed_updates=Update.ALL_TYPES
     )
 
-    print("eSIM HELP BOT запущен!")
-    app.run_polling()
+    logger.info("eSIM HELP webhook started")
+
+    try:
+        yield
+    finally:
+        await bot_app.stop()
+        await bot_app.shutdown()
+
+
+api = FastAPI(lifespan=lifespan)
+
+
+@api.get("/")
+async def health():
+    return {"status": "ok", "bot": "eSIM HELP"}
+
+
+@api.post("/telegram")
+async def telegram_webhook(request: Request):
+    supplied_secret = request.headers.get(
+        "X-Telegram-Bot-Api-Secret-Token", ""
+    )
+
+    if not hmac.compare_digest(
+        supplied_secret,
+        WEBHOOK_SECRET
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden"
+        )
+
+    try:
+        data = await request.json()
+        update = Update.de_json(data, bot_app.bot)
+        await bot_app.process_update(update)
+    except Exception:
+        logger.exception("Webhook update processing failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Update processing failed"
+        )
+
+    return PlainTextResponse("OK")
 
 
 if __name__ == "__main__":
-    main()
+    import uvicorn
+
+    uvicorn.run(
+        "bot:api",
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "10000"))
+    )
