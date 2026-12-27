@@ -1,4 +1,20 @@
-user = update.effective_user
+# МОДЕЛЬ ТЕЛЕФОНА
+    if step == "phone":
+        context.user_data["phone"] = text
+        context.user_data["step"] = "task"
+
+        await message.reply_text(
+            "Что именно тебе нужно?\n"
+            "Например: помощь с установкой eSIM."
+        )
+        return
+
+    # ЗАПРОС КЛИЕНТА И ОТПРАВКА ЗАЯВКИ
+    if step == "task":
+        context.user_data["task"] = text
+
+        user = update.effective_user
+
         username = (
             f"@{user.username}"
             if user.username
@@ -25,23 +41,34 @@ user = update.effective_user
 
         await message.reply_text(
             "✅ Заявка отправлена!\n"
-            "оплатите счет ниже,после чего вам будут отправлены куар коды.",
+            "Администратор свяжется с тобой "
+            "для дальнейшего оформления.",
             reply_markup=MENU,
         )
+        return
 
 
-application.add_handler(CommandHandler("start", start))
+# ПОДКЛЮЧЕНИЕ ОБРАБОТЧИКОВ
+application.add_handler(
+    CommandHandler("start", start)
+)
+
 application.add_handler(
     CallbackQueryHandler(
         product_selected,
         pattern=r"^product_"
     )
 )
+
 application.add_handler(
-    MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text)
+    MessageHandler(
+        filters.TEXT & ~filters.COMMAND,
+        handle_text
+    )
 )
 
 
+# ЗАПУСК WEBHOOK
 @asynccontextmanager
 async def lifespan(api: FastAPI):
     await application.initialize()
@@ -59,12 +86,16 @@ async def lifespan(api: FastAPI):
     await application.shutdown()
 
 
+# FASTAPI
 api = FastAPI(lifespan=lifespan)
 
 
 @api.get("/")
 async def health():
-    return {"status": "ok", "bot": "eSIM HELP"}
+    return {
+        "status": "ok",
+        "bot": "eSIM HELP"
+    }
 
 
 @api.post("/telegram")
@@ -77,7 +108,11 @@ async def telegram_webhook(request: Request):
         raise HTTPException(status_code=403)
 
     data = await request.json()
-    update = Update.de_json(data, application.bot)
+
+    update = Update.de_json(
+        data,
+        application.bot
+    )
 
     await application.update_queue.put(update)
 
