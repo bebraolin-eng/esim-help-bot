@@ -1,4 +1,4 @@
-# МОДЕЛЬ ТЕЛЕФОНА
+import os
     if step == "phone":
         context.user_data["phone"] = text
         context.user_data["step"] = "task"
