@@ -25,26 +25,34 @@ from telegram.ext import (
 
 
 # НАСТРОЙКИ
-BOT_TOKEN = os.environ["BOT_TOKEN"]
-ADMIN_CHAT_ID = int(os.environ["ADMIN_CHAT_ID"])
-WEBHOOK_URL = os.environ["WEBHOOK_URL"].rstrip("/")
-WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
+BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
+ADMIN_CHAT_ID = int(os.environ["ADMIN_CHAT_ID"].strip())
+WEBHOOK_URL = os.environ["WEBHOOK_URL"].strip().rstrip("/")
+
+WEBHOOK_SECRET = (
+    os.environ["WEBHOOK_SECRET"]
+    .strip()
+    .strip('"')
+    .strip("'")
+)
 
 if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
-    raise ValueError("Invalid WEBHOOK_SECRET")
+    raise ValueError(
+        "Invalid WEBHOOK_SECRET: use only English letters, numbers, _ and -"
+    )
 
 
 CONTACT = "https://t.me/zhiznbvoram"
 
 
-# ТОВАРЫ
+# КАТАЛОГ ТОВАРОВ
 PRODUCTS = {
     "alfa": ("eSIM Альфа-Банка", "45 $"),
     "vtb": ("eSIM ВТБ", "35 $"),
 }
 
 
-# МЕНЮ
+# ГЛАВНОЕ МЕНЮ
 MENU = ReplyKeyboardMarkup(
     [
         [
@@ -60,7 +68,7 @@ MENU = ReplyKeyboardMarkup(
 )
 
 
-# TELEGRAM APPLICATION
+# СОЗДАНИЕ TELEGRAM APPLICATION
 application = (
     Application.builder()
     .token(BOT_TOKEN)
@@ -70,7 +78,10 @@ application = (
 
 
 # КОМАНДА START
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def start(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     context.user_data.clear()
 
     await update.message.reply_text(
@@ -80,8 +91,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# КАТАЛОГ
-async def show_catalog(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# ПОКАЗ КАТАЛОГА
+async def show_catalog(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     keyboard = []
 
     for key, (name, price) in PRODUCTS.items():
@@ -229,7 +243,7 @@ async def handle_text(
         return
 
 
-# ОБРАБОТЧИКИ
+# РЕГИСТРАЦИЯ ОБРАБОТЧИКОВ
 application.add_handler(
     CommandHandler("start", start)
 )
@@ -249,7 +263,7 @@ application.add_handler(
 )
 
 
-# WEBHOOK LIFESPAN
+# ЗАПУСК WEBHOOK
 @asynccontextmanager
 async def lifespan(api: FastAPI):
     await application.initialize()
