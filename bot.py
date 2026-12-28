@@ -57,7 +57,7 @@ MENU = ReplyKeyboardMarkup(
     [
         [
             KeyboardButton("🛍 Каталог"),
-            KeyboardButton("📱 Заказать eSIM"),
+            KeyboardButton("📱 купить eSIM"),
         ],
         [
             KeyboardButton("❓ Помощь"),
@@ -85,7 +85,7 @@ async def start(
     context.user_data.clear()
 
     await update.message.reply_text(
-        "Добро пожаловать в eSIM HELP! 📱\n\n"
+        "Добро пожаловать в eSIM buy! 📱\n\n"
         "Здесь ты можешь выбрать eSIM и оставить заявку.",
         reply_markup=MENU,
     )
@@ -161,7 +161,7 @@ async def handle_text(
             "Чтобы оформить заявку:\n"
             "1. Открой каталог.\n"
             "2. Выбери eSIM.\n"
-            "3. Ответь на вопросы.\n\n"
+            "3. оставь данные для связи.\n\n"
             "Если нужна помощь, нажми «Связаться».",
             reply_markup=MENU,
         )
